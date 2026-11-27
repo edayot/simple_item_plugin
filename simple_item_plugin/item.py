@@ -7,7 +7,10 @@ from beet import Context, EntityTypeTag, FunctionTag, Function, ItemModel, LootT
 from PIL import Image
 from typing import Any, Optional, TYPE_CHECKING, Union, Self
 from typing_extensions import TypedDict, NotRequired, Literal, Optional
-from simple_item_plugin.utils import export_translated_string, SimpleItemPluginOptions, Registry, ItemProtocol
+from simple_item_plugin.utils import (
+    export_translated_string, SimpleItemPluginOptions, Registry, ItemProtocol,
+    version_custom_data, deep_merge, custom_data_snbt,
+)
 from beet.contrib.vanilla import Vanilla
 from model_resolver import Item as ModelResolverItem
 
@@ -36,7 +39,7 @@ class ItemGroup(Registry):
     page_index: Optional[int] = None
 
     def __hash__(self) -> int:
-        return hash(f"{NAMESPACE}:self.id")
+        return hash(f"{NAMESPACE}:{self.id}")
     
     def add_item(self, ctx: Context, item: ItemProtocol) -> Self:
         # assert that the item is not already in an item group
@@ -148,6 +151,19 @@ class Item(Registry):
     guide_description: Optional[TranslatedString] = None
     additional_pages: Optional[list[Any]] = field(default_factory=list)
 
+    # item modifiers (ids or inline) applied by the loot table after the components,
+    # for what can't be known at build time (see `special:item_modifier`, its old spelling)
+    extra_modifiers: list[Any] = field(default_factory=list)
+
+    # smithed.ignore, None uses `SimpleItemPluginOptions.smithed_ignore`
+    ignore_functionality: Optional[bool] = None
+    ignore_crafting: Optional[bool] = None
+
+    # creative mode tab (unjank): a vanilla tab id (`building_blocks`, ...) to add the item to,
+    # and the item it goes after in that tab
+    vanilla_tab: Optional[str] = None
+    tab_after: Optional[str] = None
+
     @property
     def clear_texture_path(self):
         return f"{NAMESPACE}:item/clear"
@@ -181,18 +197,19 @@ class Item(Registry):
         }
     
     def to_model_resolver(self, ctx: Context) -> ModelResolverItem: 
+        components = {
+            key: value
+            for key, value in self.build_components(ctx).items()
+            if key not in ("minecraft:item_name", "minecraft:lore")
+        }
         return ModelResolverItem(
             id=self.id,
             count=1,
-            components={
-                "minecraft:item_model": self.item_model,
-                "minecraft:custom_data": self.create_custom_data(ctx),
-                **self.components_extra,
-            },
+            components=components,
         )
     
     def __hash__(self):
-        return hash(f"{NAMESPACE}:self.id")
+        return hash(f"{NAMESPACE}:{self.id}")
     
 
     def result_command(self, count: int, type : str = "block", slot : int = 16) -> str:
@@ -252,7 +269,8 @@ class Item(Registry):
 
         # add the translations to the languages files for lore
         for lore_line in self.lore:
-            export_translated_string(ctx, lore_line)
+            if isinstance(lore_line, tuple):
+                export_translated_string(ctx, lore_line)
 
     def create_lore(self):
         lore = []
@@ -273,6 +291,7 @@ class Item(Registry):
 
     def create_custom_data(self, ctx: Union[Context, Generator]):
         real_ctx = ctx.ctx if isinstance(ctx, Generator) else ctx
+        opts = real_ctx.validate("simple_item_plugin", SimpleItemPluginOptions)
         res : dict[str, Any] = {
             "smithed": {"id": self.namespace_id(real_ctx)},
         }
@@ -282,6 +301,17 @@ class Item(Registry):
             res["nbt_smelting"] = 1
         if self.block_properties:
             res["smithed"]["block"] = {"id": self.namespace_id(real_ctx)}
+
+        ignore = {}
+        if self.ignore_functionality if self.ignore_functionality is not None else opts.smithed_ignore:
+            ignore["functionality"] = 1
+        if self.ignore_crafting if self.ignore_crafting is not None else opts.smithed_ignore:
+            ignore["crafting"] = 1
+        if ignore:
+            res["smithed"]["ignore"] = ignore
+
+        if opts.item_version:
+            deep_merge(res, version_custom_data(real_ctx, opts))
         return res
 
     def create_custom_block(self, ctx: Union[Context, Generator]):
@@ -488,7 +518,7 @@ execute
             ]
         }))
 
-        ctx.data.functions.setdefault(opts.tick_function).prepend(f"""
+        ctx.data.functions.setdefault(opts.tick_function_id).prepend(f"""
 execute 
     as @e[type=#{NAMESPACE}:impl/block_destroy, tag={self.block_properties.base_block_tag},predicate=!{predicate_path}] 
     at @s
@@ -505,27 +535,89 @@ execute
 
 
 
-    def set_components(self) -> list[dict[str, Any]]:
-        res = []
+    def set_components(self) -> list[Any]:
+        """The item modifiers that come after the components in the loot table.
+
+        The components themselves are in `build_components`. Subclasses can add modifiers here.
+        """
+        res: list[Any] = []
+        if "special:item_modifier" in self.components_extra:
+            logger.warning(
+                f"Item {self.id}: `special:item_modifier` in components_extra is deprecated, use `extra_modifiers`"
+            )
+            value = self.components_extra["special:item_modifier"]
+            if isinstance(value, (str, dict)):
+                res.append(value)
+            elif isinstance(value, (tuple, list)):
+                res.extend(value)
+            else:
+                raise ValueError(f"Invalid value for special:item_modifier {value}")
+        res.extend(self.extra_modifiers)
+        return res
+
+    def build_components(self, ctx: Union[Context, Generator]) -> dict[str, Any]:
+        """Every component of the item, as they are known at build time.
+
+        It is the only definition of the components: the loot table, the model resolver
+        (guide) and the creative tab all read it.
+        """
+        real_ctx = ctx.ctx if isinstance(ctx, Generator) else ctx
+        res: dict[str, Any] = {
+            "minecraft:item_model": self.item_model,
+            "minecraft:custom_data": self.create_custom_data(real_ctx),
+            "minecraft:item_name": self.get_item_name(),
+            "minecraft:lore": self.create_lore(),
+        }
         for key, value in self.components_extra.items():
             if key == "minecraft:custom_data":
-                res.append(
-                    {"type": "minecraft:set_custom_data", "tag": value}
-                )
-            elif key == "special:item_modifier":
-                if isinstance(value, str):
-                    res.append(value)
-                elif isinstance(value, tuple):
-                    for v in value:
-                        res.append(v)
-                else:
-                    raise ValueError(f"Invalid value for special:item_modifier {value}")
+                if not isinstance(value, dict):
+                    raise ValueError(f"Item {self.id}: minecraft:custom_data must be a dict, not {value!r}")
+                deep_merge(res[key], deepcopy(value))
+            elif key.startswith("special:"):
+                continue
             else:
-                res.append(
-                    {"type": "minecraft:set_components", "components": {key: value}}
-                )
-                
+                res[key] = value
         return res
+
+    @staticmethod
+    def _needs_loot_context(value: Any) -> bool:
+        """A text component that is only resolved by the loot table (nbt, score, selector)"""
+        if isinstance(value, dict):
+            if any(key in value for key in ("nbt", "score", "selector")):
+                return True
+            return any(Item._needs_loot_context(v) for v in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(Item._needs_loot_context(v) for v in value)
+        return False
+
+    def loot_modifiers(self, ctx: Union[Context, Generator]) -> list[Any]:
+        components = self.build_components(ctx)
+        modifiers: list[Any] = []
+        resolved: list[Any] = []
+        item_name = components.get("minecraft:item_name")
+        if item_name is not None and self._needs_loot_context(item_name):
+            del components["minecraft:item_name"]
+            resolved.append({
+                "type": "minecraft:set_name",
+                "entity": "this",
+                "target": "item_name",
+                "name": item_name,
+            })
+        lore = components.get("minecraft:lore")
+        if lore is not None and self._needs_loot_context(lore):
+            del components["minecraft:lore"]
+            resolved.append({
+                "type": "minecraft:set_lore",
+                "entity": "this",
+                "lore": lore,
+                "mode": "replace_all",
+            })
+        # the custom_data is snbt, the version must stay an int (a json number would be a byte)
+        components["minecraft:custom_data"] = custom_data_snbt(components["minecraft:custom_data"])
+        modifiers.append({"type": "minecraft:set_components", "components": components})
+        modifiers.extend(resolved)
+        modifiers.extend(self.set_components())
+        return modifiers
 
     def create_loot_table(self, ctx: Union[Context, Generator]):
         ctx.data.loot_tables[self.loot_table_path] = LootTable(
@@ -537,28 +629,7 @@ execute
                             {
                                 "type": "minecraft:item",
                                 "name": self.base_item,
-                                "modifier": [
-                                    {
-                                        "type": "minecraft:set_components",
-                                        "components": {
-                                            "minecraft:item_model": self.item_model,
-                                            "minecraft:custom_data": self.create_custom_data(ctx),
-                                        },
-                                    },
-                                    {
-                                        "type": "minecraft:set_name",
-                                        "entity": "this",
-                                        "target": "item_name",
-                                        "name": self.get_item_name(),
-                                    },
-                                    {
-                                        "type": "minecraft:set_lore",
-                                        "entity": "this",
-                                        "lore": self.create_lore(),
-                                        "mode": "replace_all",
-                                    },
-                                    *self.set_components(),
-                                ],
+                                "modifier": self.loot_modifiers(ctx),
                             }
                         ],
                     }

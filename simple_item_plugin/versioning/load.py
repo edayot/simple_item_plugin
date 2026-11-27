@@ -118,13 +118,25 @@ def resolve_advancements(ctx: Context, opts: VersioningOptions):
 
 
 def as_terms(player):
-    """The conditions already on a trigger field, which 26.3 stores as a single condition"""
+    """The conditions already on a trigger field, which 26.3 stores as a single condition
+
+    A dict without a "type" is a raw entity predicate rather than a condition,
+      so it keeps being wrapped the way it always was.
+    """
 
     if player is None:
         return []
     if isinstance(player, list):
         return player
-    if player.get("type") == "minecraft:all_of":
+    if "type" not in player:
+        return [
+            {
+                "type": "minecraft:entity_properties",
+                "entity": "this",
+                "predicate": player,
+            }
+        ]
+    if player["type"] == "minecraft:all_of":
         return list(player["terms"])
     return [player]
 

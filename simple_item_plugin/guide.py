@@ -2,7 +2,12 @@
 from copy import deepcopy
 from simple_item_plugin.item import ItemGroup, Item
 from simple_item_plugin.crafting import RecipeItemTag, ShapedRecipe, NBTSmelting, VanillaItem, ExternalItem
-from simple_item_plugin.utils import TranslatedString, ItemProtocol, NAMESPACE, Lang, export_translated_string, SimpleItemPluginOptions
+from simple_item_plugin.utils import (
+    TranslatedString, ItemProtocol, NAMESPACE, Lang, export_translated_string, SimpleItemPluginOptions,
+    version_custom_data, custom_data_snbt,
+)
+from simple_item_plugin.render_cache import render_items
+from simple_item_plugin.types import AUTHOR
 from typing import Any, Callable, Protocol, Literal, Optional, NamedTuple, Iterable, TypeVar
 import json
 from dataclasses import dataclass, field
@@ -17,9 +22,10 @@ import pathlib
 def guide(ctx: Context, opts: SimpleItemPluginOptions):
     if not opts.generate_guide:
         return
+    # The guide is generated at every build: only the renders (the slow part) are cached,
+    # see render_cache.py. Caching the whole draft skipped everything that the guide writes
+    # outside of it (translations, page and char indexes) and never saw a change coming.
     with ctx.generate.draft() as draft:
-        if not opts.disable_guide_cache:
-            draft.cache("guide", "guide")
         Guide(ctx, draft, opts).gen()
 
 
@@ -760,11 +766,9 @@ class Guide:
 
     def to_pages(self) -> Iterable[Page]:
         item_groups = ItemGroup.iter_values(self.ctx)
-        items_on_first_page = False
-        if (
-            len(list(item_groups)) == 1
-            and list(item_groups)[0].id == "special:all_items"
-        ):
+        item_groups = list(item_groups)
+        items_on_first_page = self.opts.items_on_first_page
+        if len(item_groups) == 1 and item_groups[0].id == "special:all_items":
             items_on_first_page = True
         self.categories = CategoriesPages.from_item_groups(self.ctx, item_groups, self.count_to_char)
 
@@ -805,19 +809,21 @@ class Guide:
     
                 
     def gen(self):
-        guide = Item.get(self.ctx, "guide")
+        guide = Item.get(self.ctx, "guide", default=None)
         if not guide:
-            raise Exception("Guide item not found")
-        render = Render(self.ctx)
+            raise Exception(
+                "The guide needs an Item with the id `guide` (the book that is given to the players), "
+                "or generate_guide: false"
+            )
+        entries: list[tuple[ItemProtocol, str]] = []
         for item in [
             *Item.iter_values(self.ctx), 
             *ExternalItem.iter_values(self.ctx), 
             *VanillaItem.iter_values(self.ctx),
             *RecipeItemTag.iter_values(self.ctx),
         ]:
-            item: ItemProtocol
-            render.add_item_task(item.to_model_resolver(self.ctx), path_ctx=self.item_to_render(item))
-        render.run()
+            entries.append((item, self.item_to_render(item)))
+        render_items(self.ctx, entries, use_cache=not self.opts.disable_guide_cache)
         for texture_path in self.ctx.assets.textures.match(f"{NAMESPACE}:render/**"):
             img: Image.Image = self.ctx.assets.textures[texture_path].image
             img.putpixel((0, 0), (137, 137, 137, 255))
@@ -836,18 +842,32 @@ class Guide:
             text_component = convert_text_component(page.to_text_component())
             content.append(text_component)
         self.create_modifier(content)
+        # the creative tab shows the book with its pages already in it
+        self.ctx.meta.setdefault("simple_item_plugin_guide", {})["pages"] = content
+
+    def book_content(self, pages: list[MinecraftTextComponent]) -> dict[str, Any]:
+        return {
+            "title": "Guide",
+            "author": self.opts.creator or str(AUTHOR),
+            "pages": pages,
+            "resolved": False,
+        }
 
     def create_modifier(self, pages: list[MinecraftTextComponent]):
-        item_modifier = ItemModifier({
-            "type": "minecraft:set_components",
-            "components": {
-                "minecraft:written_book_content": {
-                    "title": "Guide",
-                    "author": "AirDox_",
-                    "pages": pages,
-                    "resolved": False,
-                }
+        """`<namespace>:impl/guide`: writes the pages (and, when the items have one, the
+        version) in the book, so a book of an older version is updated only once."""
+        functions: list[dict[str, Any]] = [
+            {
+                "type": "minecraft:set_components",
+                "components": {"minecraft:written_book_content": self.book_content(pages)},
             }
-        })
+        ]
+        if self.opts.item_version:
+            functions.append({
+                "type": "minecraft:set_custom_data",
+                "tag": custom_data_snbt(version_custom_data(self.ctx, self.opts)),
+            })
+        item_modifier = ItemModifier(
+            functions[0] if len(functions) == 1 else {"type": "minecraft:sequence", "functions": functions}
+        )
         self.draft.data.item_modifiers[f"{NAMESPACE}:impl/guide"] = item_modifier
-

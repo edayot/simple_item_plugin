@@ -1,9 +1,10 @@
 import random
 from beet import Context, Language, Generator
 from simple_item_plugin.types import Lang, TranslatedString, NAMESPACE
-from typing import Union, Optional, Self, Iterable, Protocol, Any, runtime_checkable
+from typing import Union, Optional, Self, Iterable, Protocol, Any, Literal, runtime_checkable
 from pydantic import BaseModel
-from nbtlib import Compound
+from nbtlib import Compound, Byte, Short, Int, Long, Double, String, List as NbtList, serialize_tag
+from nbtlib.tag import Base as NbtBase
 from model_resolver import Item as ModelResolverItem
 import logging
 
@@ -41,14 +42,105 @@ class SimpleItemPluginOptions(BaseModel):
     items_on_first_page: bool = False
     creator: Optional[str] = None
     prefix_namespace_with_creator: bool = False
-    tick_function: str = f"impl/tick"
-    load_function: str = f"impl/load"
+    # a bare path is relative to the project namespace, see `resolve_function`
+    tick_function: str = "impl/tick"
+    load_function: str = "impl/load"
+
+    # write {<version_key>: {version: {major, minor, patch}}} in the custom_data of every item,
+    # at build time, instead of copying it from a storage with an item modifier
+    item_version: bool = False
+    version_key: Optional[str] = None
+
+    # smithed.ignore on the items based on a vanilla item that has a use
+    # (https://docs.smithed.dev/conventions/tag-specification)
+    smithed_ignore: bool = False
+
+    # unjank creative mode tabs (https://github.com/Smithed-MC/unjank)
+    creative_tab: bool = False
+    creative_tab_mode: Literal["single", "per_group"] = "single"
+
+    def resolve_function(self, path: str) -> str:
+        """`impl/tick` -> `<namespace>:impl/tick`, a path that has a namespace is kept"""
+        if ":" in path:
+            return path
+        return f"{NAMESPACE}:{path}"
+
+    @property
+    def tick_function_id(self) -> str:
+        return self.resolve_function(self.tick_function)
+
+    @property
+    def load_function_id(self) -> str:
+        return self.resolve_function(self.load_function)
 
 
 def real_ctx(ctx: Union[Context, Generator]) -> Context:
     if isinstance(ctx, Generator):
         return ctx.ctx
     return ctx
+
+
+def parse_version(ctx: Context) -> tuple[int, int, int]:
+    major, minor, patch = (int(part) for part in ctx.project_version.split("."))
+    return major, minor, patch
+
+
+def version_custom_data(ctx: Context, opts: SimpleItemPluginOptions) -> dict[str, Any]:
+    """The version of the pack as stored in the custom_data of an item.
+
+    The values are real `Int`: the format stays the one the items had when the version was
+    copied from a storage, so the items already in the worlds keep matching
+    `custom_data~{<key>:{version:{major:2}}}`.
+    """
+    major, minor, patch = parse_version(ctx)
+    return {
+        opts.version_key or str(NAMESPACE): {
+            "version": {"major": Int(major), "minor": Int(minor), "patch": Int(patch)}
+        }
+    }
+
+
+def deep_merge(base: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    """`other` merged in `base`, like `set_custom_data` does it (compounds are merged)"""
+    for key, value in other.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def json_to_nbt(value: Any) -> NbtBase:
+    """A json value as the game reads it in a loot table (DFU's `JsonOps` -> `NbtOps`).
+
+    A whole number becomes the smallest of byte, short, int, long. Tags that are already
+    nbt (the version for example) are kept as they are.
+    """
+    if isinstance(value, NbtBase):
+        return value
+    if isinstance(value, bool):
+        return Byte(int(value))
+    if isinstance(value, int):
+        if -(2**7) <= value < 2**7:
+            return Byte(value)
+        if -(2**15) <= value < 2**15:
+            return Short(value)
+        if -(2**31) <= value < 2**31:
+            return Int(value)
+        return Long(value)
+    if isinstance(value, float):
+        return Double(value)
+    if isinstance(value, str):
+        return String(value)
+    if isinstance(value, dict):
+        return Compound({k: json_to_nbt(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return NbtList([json_to_nbt(v) for v in value])
+    raise TypeError(f"Can't convert {value!r} to nbt")
+
+
+def custom_data_snbt(custom_data: dict[str, Any]) -> str:
+    return serialize_tag(json_to_nbt(custom_data))
 
 
 _DEFAULT = object()
