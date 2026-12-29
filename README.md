@@ -35,7 +35,8 @@ time (`special:item_modifier` in `components_extra` still works, it is deprecate
 
 simple_item_plugin does not depend on what the project `require`s:
 
-1. the declared dependencies are merged (the guide renders their items), and `PluginDepsHolder` is bound
+1. the declared dependencies are merged, and `PluginDepsHolder` is bound. The guide renders their items: with
+   `weld_deps.enabled: false` they are not merged, the renders read their assets next to the pack
 2. the plugins of the project run
 3. guide, creative tab, conventions, versioning, jinja, mecha
 4. the dependencies that the plugins registered and that were not declared are merged (`weld_deps.merge_plugin_deps`)

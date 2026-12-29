@@ -5,11 +5,12 @@ generated at every build. A render is cached on its own, under a key made of eve
 depends on, so a change is never missed and a failed build can't leave a half written cache.
 """
 
-from beet import Atlas, Blockstate, Context, ItemModel, Model, Texture, TextureMcmeta
-from model_resolver.pack_getter import PackGetter
+from beet import Atlas, Blockstate, Context, ItemModel, Model, ResourcePack, Texture, TextureMcmeta
+from model_resolver.pack_getter import PackGetter, PackGetterLookup
 from model_resolver.render import Render
 from simple_item_plugin.types import NAMESPACE
 from simple_item_plugin.utils import ItemProtocol, logger
+from weld_deps.main import DepsConfig, ResolvedDep, remove_duplicates
 from importlib import metadata
 from pathlib import Path
 import hashlib
@@ -50,15 +51,47 @@ def _content(file) -> bytes:
     return json.dumps(content, sort_keys=True, default=str).encode()
 
 
+def dependency_assets(ctx: Context) -> ResourcePack:
+    """The assets of the dependencies that are not merged in the pack.
+
+    With `weld_deps.enabled: false` (a release without its dependencies), the guide still shows
+    their items, crafter's table for example. The renders read these assets, the pack that is
+    built doesn't get them.
+    """
+    opts = ctx.validate("weld_deps", DepsConfig)
+    if opts.enabled:
+        return ResourcePack()
+    # resolved only once per build: the guide and pack.png both render items
+    if "simple_item_plugin_dependency_assets" not in ctx.meta:
+        resolved: list[ResolvedDep] = []
+        for deps in (opts.deps_dict(), opts.plugin_deps_dict()):
+            for id, dep in deps:
+                opts.resolve(ctx, resolved, id, dep)
+        assets = ResourcePack()
+        for dep in sorted(remove_duplicates(resolved), key=lambda dep: dep.name):
+            path, _ = dep.download(ctx)
+            if path:
+                assets.merge(ResourcePack(path=str(path)))
+        ctx.meta["simple_item_plugin_dependency_assets"] = assets
+    return ctx.meta["simple_item_plugin_dependency_assets"]
+
+
 def assets_fingerprint(ctx: Context) -> str:
-    """Everything in the resource pack that a render can read.
+    """Everything that a render can read: the resource pack and the dependencies.
 
     The dependencies (crafter, custom blocks...) are merged in the pack before the guide is
-    generated, so a new version of one of them changes the fingerprint.
+    generated, or read next to it: in both cases a new version of one of them changes the
+    fingerprint.
     """
     digest = hashlib.sha256()
     render_prefix = f"{NAMESPACE}:render/"
-    for path, file in sorted(ctx.assets.all(), key=lambda entry: entry[0]):
+    # the pack overrides its dependencies
+    files = {
+        (path, type(file).__name__): file
+        for assets in (dependency_assets(ctx), ctx.assets)
+        for path, file in assets.all()
+    }
+    for (path, _), file in sorted(files.items(), key=lambda entry: entry[0]):
         if not isinstance(file, RENDER_FILE_TYPES):
             continue
         # the renders of this very build are an output, not an input
@@ -111,6 +144,8 @@ def render_items(
     used: list[str] = ctx.meta.setdefault("simple_item_plugin_render_cache_used", [])
     pending: list[tuple[str, str]] = []
     render = Render(ctx)
+    render.getter._static_lookup = PackGetterLookup(assets=dependency_assets(ctx))
+    render.getter.lookups = ["_ctx", "_static_lookup", "_vanilla"]
     for item, path in entries:
         key = render_key(ctx, item, fingerprint) if use_cache else ""
         file = cache.directory / f"{key}.png"

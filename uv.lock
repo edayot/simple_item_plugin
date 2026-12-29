@@ -282,17 +282,20 @@ wheels = [
 
 [[package]]
 name = "model-resolver"
-version = "1.15.2"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beet" },
     { name = "click" },
+    { name = "nbtlib" },
+    { name = "numpy" },
     { name = "pillow" },
+    { name = "pydantic" },
     { name = "pyopengl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/57/af01f478c624ccf5d8dedb9059119e35ac4c2011df5fa44c38afc8931a78/model_resolver-1.15.2.tar.gz", hash = "sha256:0d6743b9b114ca2c01de9c87198deb9a64af5af6f36297b42d1cbe3be0722628", size = 1249775, upload-time = "2026-03-24T20:19:26.853Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dc/c8/44f42c256d8218b7ee805e5a9f29b3ae9a13147c99136949a150633751c6/model_resolver-2.1.0.tar.gz", hash = "sha256:e43e9b47b47f9f504b8074dec789223d7ec33a9646a2a6315207a69aeee668e1", size = 1605259, upload-time = "2026-12-28T22:12:08.999Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/f2/e3191c5ab37f70f21909ca79ed39ac5c5241ca354d17e8e29f5159e06571/model_resolver-1.15.2-py3-none-any.whl", hash = "sha256:7adf17913d78671639436662563e6dd95ed2a098b57792ee6fb9be1855dda917", size = 60746, upload-time = "2026-03-24T20:19:28.449Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/85/bb8c68ffd6d6865a785ef441dac4edaa34550e312aa142b9554f3654789b/model_resolver-2.1.0-py3-none-any.whl", hash = "sha256:edb63f3646b914e648d13073e861b54c2749c98d681b8f8bdd5d044d359217d0", size = 115194, upload-time = "2026-12-28T22:12:08.006Z" },
 ]
 
 [[package]]
@@ -534,7 +537,7 @@ wheels = [
 
 [[package]]
 name = "simple-item-plugin"
-version = "0.33.0"
+version = "0.35.0"
 source = { editable = "." }
 dependencies = [
     { name = "beet" },
@@ -549,8 +552,8 @@ requires-dist = [
     { name = "beet", specifier = ">=0.113.0" },
     { name = "bolt", specifier = ">=0.50.0" },
     { name = "mecha", specifier = ">=0.102.0" },
-    { name = "model-resolver", specifier = ">=1.13.0" },
-    { name = "weld-deps", specifier = ">=0.8.0" },
+    { name = "model-resolver", specifier = ">=2.1.0" },
+    { name = "weld-deps", specifier = ">=0.18.0" },
 ]
 
 [[package]]
@@ -603,14 +606,14 @@ wheels = [
 
 [[package]]
 name = "weld-deps"
-version = "0.17.0"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "beet" },
     { name = "requests" },
     { name = "semver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/38/12/e9367c7f7ae5bcc239146eb30f90d40d6a37f3f8aae8b8fc74d5d4b3d6a5/weld_deps-0.17.0.tar.gz", hash = "sha256:d1b655b5fe7782bedfbf3337707535d74bf4f9a01272c6b1b222afa7fa911b24", size = 1688241, upload-time = "2026-04-15T18:30:50.053Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f2/f6/8bef802facc1c8d2df523f1acc8dfe5f7c1fc11a33dbc22458ebd2b8f690/weld_deps-0.18.0.tar.gz", hash = "sha256:80a19b4e68cea726b14962e261bc34cf33da14de36552edaa2e33dce0199bdf9", size = 1684954, upload-time = "2026-12-29T16:27:39.063Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a9/93/c505a0a7bda6a7dc5f0d40c68d2b5f7d6321f4be2a60afad2cc5008f887c/weld_deps-0.17.0-py3-none-any.whl", hash = "sha256:16dd5698b4364f4f97da1a57c3a0fb23e2c0f9ed773a258f9255c9caec632537", size = 6929, upload-time = "2026-04-15T18:30:52.426Z" },
+    { url = "https://files.pythonhosted.org/packages/14/f4/2fdfe7698f90dd2a49c0f686206a0ac1492e9aca61fac888f8ca20e2d9f4/weld_deps-0.18.0-py3-none-any.whl", hash = "sha256:1d7212a2292717d0dc443cf48ff01d207c589634e57f4820a1d44a1d5bce923e", size = 7330, upload-time = "2026-12-29T16:27:38.352Z" },
 ]

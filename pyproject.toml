@@ -8,8 +8,8 @@ dependencies = [
     "beet>=0.113.0",
     "bolt>=0.50.0",
     "mecha>=0.102.0",
-    "model-resolver>=1.13.0",
-    "weld-deps>=0.8.0",
+    "model-resolver>=2.1.0",
+    "weld-deps>=0.18.0",
 ]
 
 [build-system]
